@@ -1,0 +1,181 @@
+#define d 3;
+enum {green, red, on, off};
+
+// Abstract traffic counts.
+var a = 0;
+var b = 0;
+var c = 0;
+
+// Traffic light and turn-control state.
+var ml_tl = red;
+var il_tl = red;
+var ml_pass = 1;
+var il_pass = 1;
+
+// Physical counts observed through the sensor layer.
+var A = 0;
+var B = 0;
+var C = 0;
+
+// Sensor relays and one-step transfer flags.
+var ML_OUT_SR = off;
+var ML_IN_SR = off;
+var IL_OUT_SR = off;
+var IL_IN_SR = off;
+var ml_out_10 = 0;
+var il_out_10 = 0;
+var ml_in_10 = 0;
+var il_in_10 = 0;
+
+System() =
+    [ (ml_tl == red) && (a + b < d) && (c == 0) && (il_pass == 1) && (il_out_10 == 0) ]
+    ML_tl_green{ml_tl = green; il_tl = red; ml_pass = 0;} -> System()
+    []
+    [ (il_tl == red) && (b > 0) && (a == 0) && (ml_pass == 1) && (ml_out_10 == 0) ]
+    IL_tl_green{il_tl = green; ml_tl = red; il_pass = 0;} -> System()
+    []
+    [ (ML_OUT_SR == off) && (ml_out_10 == 0) ]
+    ML_OUT_ARR{ML_OUT_SR = on;} -> System()
+    []
+    [ (ML_OUT_SR == on) && (ml_tl == green) ]
+    ML_OUT_DEP{ML_OUT_SR = off; ml_out_10 = 1; A = A + 1;} -> System()
+    []
+    [ (ml_out_10 == 1) && (a + b + 1 < d) ]
+    ML_out1{a = a + 1; ml_pass = 1; ml_out_10 = 0;} -> System()
+    []
+    [ (ml_out_10 == 1) && (a + b + 1 == d) ]
+    ML_out2{a = a + 1; ml_tl = red; ml_pass = 1; ml_out_10 = 0;} -> System()
+    []
+    [ (IL_IN_SR == off) && (il_in_10 == 0) && (A > 0) ]
+    IL_IN_ARR{IL_IN_SR = on;} -> System()
+    []
+    [ IL_IN_SR == on ]
+    IL_IN_DEP{IL_IN_SR = off; il_in_10 = 1; A = A - 1; B = B + 1;} -> System()
+    []
+    [ (il_in_10 == 1) && (a > 0) ]
+    IL_in{a = a - 1; b = b + 1; il_in_10 = 0;} -> System()
+    []
+    [ (IL_OUT_SR == off) && (il_out_10 == 0) && (B > 0) ]
+    IL_OUT_ARR{IL_OUT_SR = on;} -> System()
+    []
+    [ (IL_OUT_SR == on) && (il_tl == green) ]
+    IL_OUT_DEP{IL_OUT_SR = off; il_out_10 = 1; B = B - 1; C = C + 1;} -> System()
+    []
+    [ (il_out_10 == 1) && (b > 1) ]
+    IL_out1{b = b - 1; c = c + 1; il_pass = 1; il_out_10 = 0;} -> System()
+    []
+    [ (il_out_10 == 1) && (b == 1) ]
+    IL_out2{b = b - 1; il_tl = red; c = c + 1; il_pass = 1; il_out_10 = 0;} -> System()
+    []
+    [ (ML_IN_SR == off) && (ml_in_10 == 0) && (C > 0) ]
+    ML_IN_ARR{ML_IN_SR = on;} -> System()
+    []
+    [ ML_IN_SR == on ]
+    ML_IN_DEP{ML_IN_SR = off; ml_in_10 = 1; C = C - 1;} -> System()
+    []
+    [ (ml_in_10 == 1) && (c > 0) ]
+    ML_in{c = c - 1; ml_in_10 = 0;} -> System();
+
+// Step 7 final assembled PAT assertions
+
+#define pred_inv_01 (!(IL_IN_SR == on) || (A > 0));
+#define pred_inv_02 (!(IL_OUT_SR == on) || (B > 0));
+#define pred_inv_03 (!(ML_IN_SR == on) || (C > 0));
+#define pred_inv_04 (!(ml_out_10 == 1) || (ml_tl == green));
+#define pred_inv_05 (!(il_out_10 == 1) || (il_tl == green));
+#define pred_inv_06 (!(IL_IN_SR == on) || (il_in_10 == 0));
+#define pred_inv_07 (!(IL_OUT_SR == on) || (il_out_10 == 0));
+#define pred_inv_08 (!(ML_IN_SR == on) || (ml_in_10 == 0));
+#define pred_inv_09 (!(ML_OUT_SR == on) || (ml_out_10 == 0));
+#define pred_inv_10 (!(il_in_10 == 1 && ml_out_10 == 1) || (A == a));
+#define pred_inv_11 (!(il_in_10 == 0 && ml_out_10 == 1) || (A == a + 1));
+#define pred_inv_12 (!(il_in_10 == 1 && ml_out_10 == 0) || (A == a - 1));
+#define pred_inv_13 (!(il_in_10 == 0 && ml_out_10 == 0) || (A == a));
+#define pred_inv_14 (!(il_in_10 == 1 && il_out_10 == 1) || (B == b));
+#define pred_inv_15 (!(il_in_10 == 1 && il_out_10 == 0) || (B == b + 1));
+#define pred_inv_16 (!(il_in_10 == 0 && il_out_10 == 1) || (B == b - 1));
+#define pred_inv_17 (!(il_in_10 == 0 && il_out_10 == 0) || (B == b));
+#define pred_inv_18 (!(il_out_10 == 1 && ml_in_10 == 1) || (C == c));
+#define pred_inv_19 (!(il_out_10 == 1 && ml_in_10 == 0) || (C == c + 1));
+#define pred_inv_20 (!(il_out_10 == 0 && ml_in_10 == 1) || (C == c - 1));
+#define pred_inv_21 (!(il_out_10 == 0 && ml_in_10 == 0) || (C == c));
+#define pred_inv_22 (A == 0 || C == 0);
+#define pred_inv_23 (A + B + C <= d);
+#define pred_inv_24 (A >= 0);
+#define pred_inv_25 (B >= 0);
+#define pred_inv_26 (C >= 0);
+
+#define goal_ml_green (ml_tl == green);
+#define goal_il_green (il_tl == green);
+#define goal_outbound_present (A > 0);
+#define goal_island_present (B > 0);
+#define goal_return_present (C > 0);
+#define goal_pending_ml_departure (ml_out_10 == 1);
+#define goal_pending_il_departure (il_out_10 == 1);
+
+#define bad_dual_green (ml_tl == green && il_tl == green);
+#define bad_bridge_two_way (A > 0 && C > 0);
+#define bad_over_capacity (A + B + C > d);
+#define bad_ml_green_with_return_flow (ml_tl == green && C > 0);
+#define bad_il_green_with_outbound_flow (il_tl == green && A > 0);
+#define bad_both_turn_tokens_zero (ml_pass == 0 && il_pass == 0);
+#define bad_idle_outbound_mismatch (il_in_10 == 0 && ml_out_10 == 0 && A != a);
+#define bad_idle_island_mismatch (il_in_10 == 0 && il_out_10 == 0 && B != b);
+#define bad_idle_return_mismatch (il_out_10 == 0 && ml_in_10 == 0 && C != c);
+#define bad_il_in_sensor_without_car (IL_IN_SR == on && A == 0);
+#define bad_il_out_sensor_without_car (IL_OUT_SR == on && B == 0);
+#define bad_ml_in_sensor_without_car (ML_IN_SR == on && C == 0);
+#define bad_ml_pending_on_red (ml_out_10 == 1 && ml_tl == red);
+#define bad_il_pending_on_red (il_out_10 == 1 && il_tl == red);
+
+#assert System() deadlockfree; // Expected: True
+
+#assert System() |= []pred_inv_01; // Expected: True
+#assert System() |= []pred_inv_02; // Expected: True
+#assert System() |= []pred_inv_03; // Expected: True
+#assert System() |= []pred_inv_04; // Expected: True
+#assert System() |= []pred_inv_05; // Expected: True
+#assert System() |= []pred_inv_06; // Expected: True
+#assert System() |= []pred_inv_07; // Expected: True
+#assert System() |= []pred_inv_08; // Expected: True
+#assert System() |= []pred_inv_09; // Expected: True
+#assert System() |= []pred_inv_10; // Expected: True
+#assert System() |= []pred_inv_11; // Expected: True
+#assert System() |= []pred_inv_12; // Expected: True
+#assert System() |= []pred_inv_13; // Expected: True
+#assert System() |= []pred_inv_14; // Expected: True
+#assert System() |= []pred_inv_15; // Expected: True
+#assert System() |= []pred_inv_16; // Expected: True
+#assert System() |= []pred_inv_17; // Expected: True
+#assert System() |= []pred_inv_18; // Expected: True
+#assert System() |= []pred_inv_19; // Expected: True
+#assert System() |= []pred_inv_20; // Expected: True
+#assert System() |= []pred_inv_21; // Expected: True
+#assert System() |= []pred_inv_22; // Expected: True
+#assert System() |= []pred_inv_23; // Expected: True
+#assert System() |= []pred_inv_24; // Expected: True
+#assert System() |= []pred_inv_25; // Expected: True
+#assert System() |= []pred_inv_26; // Expected: True
+
+#assert System() reaches goal_ml_green; // Expected: True
+#assert System() reaches goal_il_green; // Expected: True
+#assert System() reaches goal_outbound_present; // Expected: True
+#assert System() reaches goal_island_present; // Expected: True
+#assert System() reaches goal_return_present; // Expected: True
+#assert System() reaches goal_pending_ml_departure; // Expected: True
+#assert System() reaches goal_pending_il_departure; // Expected: True
+
+#assert System() reaches bad_dual_green; // Expected: False
+#assert System() reaches bad_bridge_two_way; // Expected: False
+#assert System() reaches bad_over_capacity; // Expected: False
+#assert System() reaches bad_ml_green_with_return_flow; // Expected: False
+#assert System() reaches bad_il_green_with_outbound_flow; // Expected: False
+#assert System() reaches bad_both_turn_tokens_zero; // Expected: False
+#assert System() reaches bad_idle_outbound_mismatch; // Expected: False
+#assert System() reaches bad_idle_island_mismatch; // Expected: False
+#assert System() reaches bad_idle_return_mismatch; // Expected: False
+#assert System() reaches bad_il_in_sensor_without_car; // Expected: False
+#assert System() reaches bad_il_out_sensor_without_car; // Expected: False
+#assert System() reaches bad_ml_in_sensor_without_car; // Expected: False
+#assert System() reaches bad_ml_pending_on_red; // Expected: False
+#assert System() reaches bad_il_pending_on_red; // Expected: False

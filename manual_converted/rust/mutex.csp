@@ -1,0 +1,41 @@
+//@@mutex@@
+
+var LOCKED = false;
+var HOLDERS = 0;
+
+
+Locker(id) = try_lock.id
+-> (
+	ifa (!LOCKED) {
+		lock_okay.id {
+			LOCKED = true;
+			HOLDERS = HOLDERS + 1;
+		} -> LockerHeld(id)
+	}
+	[]
+	ifa (LOCKED) {
+		lock_fail.id -> Locker(id)
+	}
+);
+
+LockerHeld(id) = criticalsection.id
+-> unlock.id {
+	LOCKED = false;
+	HOLDERS = HOLDERS - 1;
+} -> Locker(id);
+
+
+System() = Locker(0) ||| Locker(1) ||| Locker(2);
+#assert System() deadlockfree;
+
+#define BAD_MULTIPLE_HOLDERS (HOLDERS > 1);
+#assert System() reaches BAD_MULTIPLE_HOLDERS;
+
+#define BAD_NEGATIVE_HOLDERS (HOLDERS < 0);
+#assert System() reaches BAD_NEGATIVE_HOLDERS;
+
+#define BAD_UNLOCKED_WITH_HOLDERS (!LOCKED && HOLDERS > 0);
+#assert System() reaches BAD_UNLOCKED_WITH_HOLDERS;
+
+#define BAD_LOCKED_WITHOUT_HOLDERS (LOCKED && HOLDERS == 0);
+#assert System() reaches BAD_LOCKED_WITHOUT_HOLDERS;

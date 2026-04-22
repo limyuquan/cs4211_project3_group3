@@ -1,0 +1,78 @@
+enum {stopped, working, disengaged, engaged, open, closed};
+
+var motor_actuator = stopped;
+var motor_sensor = stopped;
+var clutch_actuator = disengaged;
+var clutch_sensor = disengaged;
+var door_actuator = open;
+var door_sensor = open;
+var m:{0..1} = 0;
+
+System() =
+    ([motor_actuator == stopped && motor_sensor == stopped]
+        press_start_motor{motor_actuator = working;} -> System()) [] // request the motor to start
+    ([motor_actuator == working && motor_sensor == stopped]
+        motor_started{motor_sensor = working;} -> System()) [] // sensor confirms the motor is running
+    ([motor_actuator == working && motor_sensor == working &&
+      clutch_actuator == disengaged && clutch_sensor == disengaged &&
+      door_actuator == open && door_sensor == open && m == 0]
+        request_start_clutch{door_actuator = closed; m = 1;} -> System()) [] // begin clutch start by closing the door first
+    ([door_actuator == closed && door_sensor == open]
+        door_closed{door_sensor = closed;} -> System()) [] // sensor confirms the door is closed
+    ([m == 1 &&
+      motor_actuator == working && motor_sensor == working &&
+      door_actuator == closed && door_sensor == closed &&
+      clutch_actuator == disengaged && clutch_sensor == disengaged]
+        engage_clutch{clutch_actuator = engaged; m = 0;} -> System()) [] // engage the clutch after the safe preconditions hold
+    ([clutch_actuator == engaged && clutch_sensor == disengaged]
+        clutch_started{clutch_sensor = engaged;} -> System()) [] // sensor confirms the clutch is engaged
+    ([clutch_actuator == engaged && clutch_sensor == engaged]
+        press_stop_clutch{clutch_actuator = disengaged;} -> System()) [] // request the clutch to disengage
+    ([clutch_actuator == disengaged && clutch_sensor == engaged]
+        clutch_stopped{clutch_sensor = disengaged;} -> System()) [] // sensor confirms the clutch is disengaged
+    ([m == 0 && clutch_actuator == disengaged && clutch_sensor == disengaged &&
+      door_actuator == closed]
+        request_open_door{door_actuator = open;} -> System()) [] // reopen the door after the clutch is released
+    ([door_actuator == open && door_sensor == closed]
+        door_opened{door_sensor = open;} -> System()) [] // sensor confirms the door is open
+    ([motor_actuator == working && motor_sensor == working &&
+      clutch_actuator == disengaged && clutch_sensor == disengaged &&
+      door_actuator == open && door_sensor == open && m == 0]
+        press_stop_motor{motor_actuator = stopped;} -> System()) [] // request the motor to stop when the system is safe
+    ([motor_actuator == stopped && motor_sensor == working]
+        motor_stopped{motor_sensor = stopped;} -> System()); // sensor confirms the motor has stopped
+
+
+#define SAFE_CLUTCH_IMPLIES_MOTOR_RUNNING (!(clutch_sensor == engaged) || (motor_sensor == working));
+#define SAFE_CLUTCH_IMPLIES_DOOR_CLOSED (!(clutch_sensor == engaged) || (door_sensor == closed));
+#define SAFE_DOOR_OPEN_IMPLIES_CLUTCH_DISENGAGED (!(door_sensor == open) || (clutch_sensor == disengaged));
+#define SAFE_MOTOR_STOPPED_IMPLIES_CLUTCH_DISENGAGED (!(motor_sensor == stopped) || (clutch_sensor == disengaged));
+#define SAFE_SEQUENCE_FLAG_IMPLIES_DOOR_CLOSING (!(m == 1) || (door_actuator == closed));
+
+#define GOAL_MOTOR_RUNNING (motor_sensor == working);
+#define GOAL_DOOR_CLOSED (door_sensor == closed);
+#define GOAL_CLUTCH_ENGAGED (clutch_sensor == engaged);
+
+#define BAD_CLUTCH_WITH_DOOR_OPEN (clutch_sensor == engaged && door_sensor == open);
+#define BAD_CLUTCH_WITH_MOTOR_STOPPED (clutch_sensor == engaged && motor_sensor == stopped);
+#define BAD_MOTOR_STOPPED_WITH_DOOR_CLOSED (motor_sensor == stopped && door_sensor == closed);
+#define BAD_SEQUENCE_FLAG_WITH_OPEN_DOOR (m == 1 && door_actuator == open);
+#define BAD_ENGAGED_CLUTCH_WITH_OPEN_DOOR_CMD (clutch_actuator == engaged && door_actuator == open);
+
+#assert System() deadlockfree; // expected: VALID
+
+#assert System() |= []SAFE_CLUTCH_IMPLIES_MOTOR_RUNNING; // expected: VALID
+#assert System() |= []SAFE_CLUTCH_IMPLIES_DOOR_CLOSED; // expected: VALID
+#assert System() |= []SAFE_DOOR_OPEN_IMPLIES_CLUTCH_DISENGAGED; // expected: VALID
+#assert System() |= []SAFE_MOTOR_STOPPED_IMPLIES_CLUTCH_DISENGAGED; // expected: VALID
+#assert System() |= []SAFE_SEQUENCE_FLAG_IMPLIES_DOOR_CLOSING; // expected: VALID
+
+#assert System() reaches GOAL_MOTOR_RUNNING; // expected: VALID
+#assert System() reaches GOAL_DOOR_CLOSED; // expected: VALID
+#assert System() reaches GOAL_CLUTCH_ENGAGED; // expected: VALID
+
+#assert System() reaches BAD_CLUTCH_WITH_DOOR_OPEN; // expected: NOT valid
+#assert System() reaches BAD_CLUTCH_WITH_MOTOR_STOPPED; // expected: NOT valid
+#assert System() reaches BAD_MOTOR_STOPPED_WITH_DOOR_CLOSED; // expected: NOT valid
+#assert System() reaches BAD_SEQUENCE_FLAG_WITH_OPEN_DOOR; // expected: NOT valid
+#assert System() reaches BAD_ENGAGED_CLUTCH_WITH_OPEN_DOOR_CMD; // expected: NOT valid

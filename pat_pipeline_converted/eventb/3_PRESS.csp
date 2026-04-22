@@ -1,0 +1,144 @@
+#define MOTOR_STOPPED 0;
+#define MOTOR_WORKING 1;
+#define CLUTCH_DISENGAGED 0;
+#define CLUTCH_ENGAGED 1;
+#define DOOR_OPEN 0;
+#define DOOR_CLOSED 1;
+
+var motor_actuator = MOTOR_STOPPED;
+var motor_sensor = MOTOR_STOPPED;
+var start_motor_button = 0;
+var start_motor_impulse = 0;
+var stop_motor_button = 0;
+var stop_motor_impulse = 0;
+var clutch_actuator = CLUTCH_DISENGAGED;
+var clutch_sensor = CLUTCH_DISENGAGED;
+var door_actuator = DOOR_OPEN;
+var door_sensor = DOOR_OPEN;
+var m = 0;
+var start_clutch_button = 0;
+var start_clutch_impulse = 0;
+var stop_clutch_button = 0;
+var stop_clutch_impulse = 0;
+
+System() =
+    [start_motor_button == 0] push_start_motor_button{start_motor_button = 1;} -> System()
+    [] [start_motor_button == 1] release_start_motor_button{start_motor_button = 0;} -> System()
+    [] [stop_motor_button == 0] push_stop_motor_button{stop_motor_button = 1;} -> System()
+    [] [stop_motor_button == 1] release_stop_motor_button{stop_motor_button = 0;} -> System()
+    [] [start_clutch_button == 0] push_start_clutch_button{start_clutch_button = 1;} -> System()
+    [] [start_clutch_button == 1] release_start_clutch_button{start_clutch_button = 0;} -> System()
+    [] [stop_clutch_button == 0] push_stop_clutch_button{stop_clutch_button = 1;} -> System()
+    [] [stop_clutch_button == 1] release_stop_clutch_button{stop_clutch_button = 0;} -> System()
+
+    [] [motor_sensor == MOTOR_STOPPED && motor_actuator == MOTOR_WORKING]
+       motor_start{motor_sensor = MOTOR_WORKING;} -> System()
+    [] [motor_sensor == MOTOR_WORKING && motor_actuator == MOTOR_STOPPED]
+       motor_stop{motor_sensor = MOTOR_STOPPED;} -> System()
+    [] [clutch_sensor == CLUTCH_DISENGAGED && clutch_actuator == CLUTCH_ENGAGED]
+       clutch_start{clutch_sensor = CLUTCH_ENGAGED;} -> System()
+    [] [clutch_sensor == CLUTCH_ENGAGED && clutch_actuator == CLUTCH_DISENGAGED]
+       clutch_stop{clutch_sensor = CLUTCH_DISENGAGED;} -> System()
+    [] [door_sensor == DOOR_OPEN && door_actuator == DOOR_CLOSED]
+       door_close{door_sensor = DOOR_CLOSED;} -> System()
+    [] [door_sensor == DOOR_CLOSED && door_actuator == DOOR_OPEN]
+       door_open{door_sensor = DOOR_OPEN;} -> System()
+
+    [] [motor_sensor == MOTOR_STOPPED && motor_actuator == MOTOR_STOPPED &&
+        start_motor_impulse == 0 && start_motor_button == 1]
+       treat_start_motor{motor_actuator = MOTOR_WORKING; start_motor_impulse = 1;} -> System()
+    [] [start_motor_impulse == 0 && start_motor_button == 1 &&
+        !(motor_sensor == MOTOR_STOPPED && motor_actuator == MOTOR_STOPPED)]
+       treat_start_motor_false{start_motor_impulse = 1;} -> System()
+
+    [] [motor_sensor == MOTOR_WORKING && motor_actuator == MOTOR_WORKING &&
+        stop_motor_impulse == 0 && stop_motor_button == 1 &&
+        clutch_sensor == CLUTCH_DISENGAGED && clutch_actuator == CLUTCH_DISENGAGED &&
+        door_sensor == DOOR_OPEN && door_actuator == DOOR_OPEN]
+       treat_stop_motor{motor_actuator = MOTOR_STOPPED; stop_motor_impulse = 1;} -> System()
+    [] [stop_motor_impulse == 0 && stop_motor_button == 1 &&
+        !(motor_sensor == MOTOR_WORKING && motor_actuator == MOTOR_WORKING &&
+          clutch_sensor == CLUTCH_DISENGAGED && clutch_actuator == CLUTCH_DISENGAGED &&
+          door_sensor == DOOR_OPEN && door_actuator == DOOR_OPEN)]
+       treat_stop_motor_false{stop_motor_impulse = 1;} -> System()
+
+    [] [start_motor_impulse == 1 && start_motor_button == 0]
+       treat_release_start_motor_button{start_motor_impulse = 0;} -> System()
+    [] [stop_motor_impulse == 1 && stop_motor_button == 0]
+       treat_release_stop_motor_button{stop_motor_impulse = 0;} -> System()
+
+    [] [door_actuator == DOOR_OPEN && door_sensor == DOOR_OPEN &&
+        motor_sensor == MOTOR_WORKING && motor_actuator == MOTOR_WORKING &&
+        start_clutch_impulse == 0 && start_clutch_button == 1]
+       treat_close_door{door_actuator = DOOR_CLOSED; m = 1; start_clutch_impulse = 1;} -> System()
+    [] [start_clutch_impulse == 0 && start_clutch_button == 1 &&
+        !(motor_sensor == MOTOR_WORKING && motor_actuator == MOTOR_WORKING &&
+          door_actuator == DOOR_OPEN && door_sensor == DOOR_OPEN)]
+       treat_close_door_false{start_clutch_impulse = 1;} -> System()
+
+    [] [clutch_actuator == CLUTCH_DISENGAGED && clutch_sensor == CLUTCH_DISENGAGED &&
+        motor_sensor == MOTOR_WORKING && motor_actuator == MOTOR_WORKING &&
+        door_sensor == DOOR_CLOSED && door_actuator == DOOR_CLOSED && m == 1]
+       treat_start_clutch{clutch_actuator = CLUTCH_ENGAGED; m = 0;} -> System()
+    [] [clutch_actuator == CLUTCH_ENGAGED && clutch_sensor == CLUTCH_ENGAGED &&
+        stop_clutch_impulse == 0 && stop_clutch_button == 1]
+       treat_stop_clutch{clutch_actuator = CLUTCH_DISENGAGED; stop_clutch_impulse = 1;} -> System()
+    [] [stop_clutch_impulse == 0 && stop_clutch_button == 1 &&
+        !(clutch_sensor == CLUTCH_ENGAGED && clutch_actuator == CLUTCH_ENGAGED)]
+       treat_stop_clutch_false{stop_clutch_impulse = 1;} -> System()
+
+    [] [door_actuator == DOOR_CLOSED && door_sensor == DOOR_CLOSED &&
+        clutch_sensor == CLUTCH_DISENGAGED && clutch_actuator == CLUTCH_DISENGAGED && m == 0]
+       treat_open_door{door_actuator = DOOR_OPEN;} -> System()
+    [] [start_clutch_impulse == 1 && start_clutch_button == 0]
+       treat_release_start_clutch_button{start_clutch_impulse = 0;} -> System()
+    [] [stop_clutch_impulse == 1 && stop_clutch_button == 0]
+       treat_release_stop_clutch_button{stop_clutch_impulse = 0;} -> System();
+
+#define SAFE_CONTROL_FLAGS_BOOLEAN ((start_motor_button == 0 || start_motor_button == 1) && (start_motor_impulse == 0 || start_motor_impulse == 1) && (stop_motor_button == 0 || stop_motor_button == 1) && (stop_motor_impulse == 0 || stop_motor_impulse == 1) && (start_clutch_button == 0 || start_clutch_button == 1) && (start_clutch_impulse == 0 || start_clutch_impulse == 1) && (stop_clutch_button == 0 || stop_clutch_button == 1) && (stop_clutch_impulse == 0 || stop_clutch_impulse == 1) && (m == 0 || m == 1));
+#define SAFE_CLUTCH_SENSOR_IMPLIES_MOTOR_RUNNING (!(clutch_sensor == CLUTCH_ENGAGED) || (motor_sensor == MOTOR_WORKING));
+#define SAFE_CLUTCH_SENSOR_IMPLIES_DOOR_CLOSED (!(clutch_sensor == CLUTCH_ENGAGED) || (door_sensor == DOOR_CLOSED));
+#define SAFE_CLUTCH_ACTUATOR_IMPLIES_MOTOR_RUNNING (!(clutch_actuator == CLUTCH_ENGAGED) || (motor_actuator == MOTOR_WORKING));
+#define SAFE_DOOR_SENSOR_OPEN_IMPLIES_CLUTCH_RELEASED (!(door_sensor == DOOR_OPEN) || (clutch_sensor == CLUTCH_DISENGAGED));
+#define SAFE_DOOR_ACTUATOR_OPEN_IMPLIES_CLUTCH_RELEASED (!(door_actuator == DOOR_OPEN) || (clutch_actuator == CLUTCH_DISENGAGED));
+#define SAFE_STOPPED_MOTOR_IMPLIES_CLUTCH_RELEASED (!(motor_sensor == MOTOR_STOPPED) || (clutch_sensor == CLUTCH_DISENGAGED));
+#define SAFE_SEQUENCE_FLAG_IMPLIES_DOOR_COMMANDED_CLOSED (!(m == 1) || (door_actuator == DOOR_CLOSED));
+#define SAFE_SEQUENCE_FLAG_IMPLIES_MOTOR_RUNNING (!(m == 1) || (motor_sensor == MOTOR_WORKING && motor_actuator == MOTOR_WORKING));
+
+#define REACH_MOTOR_RUNNING (motor_sensor == MOTOR_WORKING);
+#define REACH_DOOR_CLOSED (door_sensor == DOOR_CLOSED);
+#define REACH_CLUTCH_ENGAGED (clutch_sensor == CLUTCH_ENGAGED);
+#define REACH_DOOR_CLOSE_SEQUENCE (m == 1);
+
+#define BAD_CLUTCH_WITH_DOOR_OPEN (clutch_sensor == CLUTCH_ENGAGED && door_sensor == DOOR_OPEN);
+#define BAD_CLUTCH_WITH_MOTOR_STOPPED (clutch_sensor == CLUTCH_ENGAGED && motor_sensor == MOTOR_STOPPED);
+#define BAD_STOPPED_MOTOR_WITH_CLOSED_DOOR (motor_sensor == MOTOR_STOPPED && door_sensor == DOOR_CLOSED);
+#define BAD_SEQUENCE_FLAG_WITH_OPEN_DOOR (m == 1 && door_actuator == DOOR_OPEN);
+#define BAD_ENGAGED_CLUTCH_WITH_OPEN_DOOR_COMMAND (clutch_actuator == CLUTCH_ENGAGED && door_actuator == DOOR_OPEN);
+#define BAD_SEQUENCE_FLAG_WITH_STOPPED_MOTOR (m == 1 && motor_sensor == MOTOR_STOPPED);
+
+// Step 7 final assembled PAT assertions
+
+#assert System() deadlockfree; // Expected: True
+
+#assert System() |= []SAFE_CONTROL_FLAGS_BOOLEAN; // Expected: True
+#assert System() |= []SAFE_CLUTCH_SENSOR_IMPLIES_MOTOR_RUNNING; // Expected: True
+#assert System() |= []SAFE_CLUTCH_SENSOR_IMPLIES_DOOR_CLOSED; // Expected: True
+#assert System() |= []SAFE_CLUTCH_ACTUATOR_IMPLIES_MOTOR_RUNNING; // Expected: True
+#assert System() |= []SAFE_DOOR_SENSOR_OPEN_IMPLIES_CLUTCH_RELEASED; // Expected: True
+#assert System() |= []SAFE_DOOR_ACTUATOR_OPEN_IMPLIES_CLUTCH_RELEASED; // Expected: True
+#assert System() |= []SAFE_STOPPED_MOTOR_IMPLIES_CLUTCH_RELEASED; // Expected: True
+#assert System() |= []SAFE_SEQUENCE_FLAG_IMPLIES_DOOR_COMMANDED_CLOSED; // Expected: True
+#assert System() |= []SAFE_SEQUENCE_FLAG_IMPLIES_MOTOR_RUNNING; // Expected: True
+
+#assert System() reaches REACH_MOTOR_RUNNING; // Expected: True
+#assert System() reaches REACH_DOOR_CLOSED; // Expected: True
+#assert System() reaches REACH_CLUTCH_ENGAGED; // Expected: True
+#assert System() reaches REACH_DOOR_CLOSE_SEQUENCE; // Expected: True
+
+#assert System() reaches BAD_CLUTCH_WITH_DOOR_OPEN; // Expected: False
+#assert System() reaches BAD_CLUTCH_WITH_MOTOR_STOPPED; // Expected: False
+#assert System() reaches BAD_STOPPED_MOTOR_WITH_CLOSED_DOOR; // Expected: False
+#assert System() reaches BAD_SEQUENCE_FLAG_WITH_OPEN_DOOR; // Expected: False
+#assert System() reaches BAD_ENGAGED_CLUTCH_WITH_OPEN_DOOR_COMMAND; // Expected: False
+#assert System() reaches BAD_SEQUENCE_FLAG_WITH_STOPPED_MOTOR; // Expected: False

@@ -1,0 +1,40 @@
+#define N 3;
+#define D_SIZE 3;
+#define H_BOUND 4;
+#define d0 0;
+#define d1 1;
+#define d2 2;
+
+var f[N] = [d0, d1, d2];
+
+var r = 1;
+var s = 1;
+var d = d0;
+var p = 1;
+var q = 1;
+var b = 0;
+var h[H_BOUND] = [d0, d0, d0, d0];
+
+System() =
+    [ (p == q) && (s != N + 1) && (p == (s % 2)) && (q == (r % 2)) ] send{d = f[s - 1]; s = s + 1; p = 1 - p;} -> System()
+    []
+    [ p != q ] receive{h[r - 1] = d; r = r + 1; q = 1 - q;} -> System()
+    []
+    [ (r == N + 1) && (b == 0) ] final{b = 1;} -> System();
+
+// Step 7 final assembled PAT assertions
+
+#define pred_assert_inv1 (p == (s % 2));
+#assert System() |= []pred_assert_inv1; // Expected: True
+
+#define pred_assert_inv2 (q == (r % 2));
+#assert System() |= []pred_assert_inv2; // Expected: True
+
+#define goal_reach_b_true (b == 1);
+#assert System() reaches goal_reach_b_true; // Expected: True
+
+#define goal_bad_inv1 (p != (s % 2));
+#assert System() reaches goal_bad_inv1; // Expected: False
+
+#define goal_bad_inv2 (q != (r % 2));
+#assert System() reaches goal_bad_inv2; // Expected: False

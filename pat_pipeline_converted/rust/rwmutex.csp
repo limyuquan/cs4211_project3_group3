@@ -1,0 +1,192 @@
+//@@rwmutex_pipeline@@
+
+#define MAX_READERS 2;
+#define READER_ACTORS 2;
+#define WRITER_ACTORS 2;
+#define UPGRADEABLE_ACTORS 1;
+
+#define FLAG_OFF 0;
+#define FLAG_ON 1;
+
+#define U_IDLE 0;
+#define U_READ 1;
+#define U_WRITE 2;
+
+#define WAKE_NONE 0;
+#define WAKE_ONE 1;
+#define WAKE_ALL 2;
+
+var reader_count = 0;
+var writer_active = FLAG_OFF;
+var upgradeable_active = FLAG_OFF;
+var being_upgraded = FLAG_OFF;
+var wake_signal = WAKE_NONE;
+var upgrade_committed_once = FLAG_OFF;
+
+var reader_holds[READER_ACTORS] = [0, 0];
+var writer_holds[WRITER_ACTORS] = [0, 0];
+var upgrader_mode[UPGRADEABLE_ACTORS] = [0];
+
+Reader(i) =
+    [reader_holds[i] == FLAG_OFF && writer_active == FLAG_OFF && being_upgraded == FLAG_OFF && reader_count < MAX_READERS]
+    read_acquire.i{
+        reader_holds[i] = FLAG_ON;
+        reader_count = reader_count + 1;
+        wake_signal = WAKE_NONE;
+    } -> ReaderHeld(i)
+    []
+    [reader_holds[i] == FLAG_OFF && (writer_active == FLAG_ON || being_upgraded == FLAG_ON || reader_count == MAX_READERS)]
+    read_blocked.i -> Reader(i);
+
+ReaderHeld(i) = read_critical.i
+    -> (
+        [reader_count == 1]
+        read_release_last.i{
+            reader_holds[i] = FLAG_OFF;
+            reader_count = reader_count - 1;
+            wake_signal = WAKE_ONE;
+        } -> Reader(i)
+        []
+        [reader_count > 1]
+        read_release.i{
+            reader_holds[i] = FLAG_OFF;
+            reader_count = reader_count - 1;
+            wake_signal = WAKE_NONE;
+        } -> Reader(i)
+    );
+
+Writer(i) =
+    [writer_holds[i] == FLAG_OFF && writer_active == FLAG_OFF && upgradeable_active == FLAG_OFF && being_upgraded == FLAG_OFF && reader_count == 0]
+    write_acquire.i{
+        writer_holds[i] = FLAG_ON;
+        writer_active = FLAG_ON;
+        wake_signal = WAKE_NONE;
+    } -> WriterHeld(i)
+    []
+    [writer_holds[i] == FLAG_OFF && (writer_active == FLAG_ON || upgradeable_active == FLAG_ON || being_upgraded == FLAG_ON || reader_count > 0)]
+    write_blocked.i -> Writer(i);
+
+WriterHeld(i) = write_critical.i
+    -> write_release.i{
+        writer_holds[i] = FLAG_OFF;
+        writer_active = FLAG_OFF;
+        wake_signal = WAKE_ALL;
+    } -> Writer(i);
+
+Upreader(u) =
+    [upgrader_mode[u] == U_IDLE && writer_active == FLAG_OFF && upgradeable_active == FLAG_OFF]
+    upread_acquire.u{
+        upgrader_mode[u] = U_READ;
+        upgradeable_active = FLAG_ON;
+        wake_signal = WAKE_NONE;
+    } -> UpreaderHeld(u)
+    []
+    [upgrader_mode[u] == U_IDLE && (writer_active == FLAG_ON || upgradeable_active == FLAG_ON)]
+    upread_blocked.u -> Upreader(u);
+
+UpreaderHeld(u) = upread_critical.u
+    -> (
+        upread_release.u{
+            upgrader_mode[u] = U_IDLE;
+            upgradeable_active = FLAG_OFF;
+            being_upgraded = FLAG_OFF;
+            wake_signal = WAKE_ALL;
+        } -> Upreader(u)
+        []
+        upgrade_start.u{
+            being_upgraded = FLAG_ON;
+            wake_signal = WAKE_NONE;
+        } -> UpgradePending(u)
+    );
+
+UpgradePending(u) =
+    [reader_count == 0 && writer_active == FLAG_OFF && upgradeable_active == FLAG_ON && being_upgraded == FLAG_ON]
+    upgrade_commit.u{
+        upgrader_mode[u] = U_WRITE;
+        writer_active = FLAG_ON;
+        upgradeable_active = FLAG_OFF;
+        being_upgraded = FLAG_OFF;
+        wake_signal = WAKE_NONE;
+        upgrade_committed_once = FLAG_ON;
+    } -> UpgradedWriter(u)
+    []
+    [reader_count > 0]
+    upgrade_retry.u -> UpgradePending(u);
+
+UpgradedWriter(u) = upgrade_write_critical.u
+    -> (
+        upgrade_write_release.u{
+            upgrader_mode[u] = U_IDLE;
+            writer_active = FLAG_OFF;
+            wake_signal = WAKE_ALL;
+        } -> Upreader(u)
+        []
+        downgrade_to_upread.u{
+            upgrader_mode[u] = U_READ;
+            writer_active = FLAG_OFF;
+            upgradeable_active = FLAG_ON;
+            being_upgraded = FLAG_OFF;
+            wake_signal = WAKE_NONE;
+        } -> UpreaderHeld(u)
+    );
+
+System() =
+    (||| r:{0..READER_ACTORS-1} @ Reader(r))
+    ||| (||| w:{0..WRITER_ACTORS-1} @ Writer(w))
+    ||| (||| u:{0..UPGRADEABLE_ACTORS-1} @ Upreader(u));
+
+#define ordinary_writer_count (writer_holds[0] + writer_holds[1]);
+#define inv_reader_bound (reader_count >= 0 && reader_count <= MAX_READERS);
+#define inv_reader_tracking (reader_count == reader_holds[0] + reader_holds[1]);
+#define inv_writer_bound (ordinary_writer_count <= 1);
+#define inv_no_writer_with_readers (!(writer_active == FLAG_ON && reader_count > 0));
+#define inv_no_writer_with_upreader (!(writer_active == FLAG_ON && upgradeable_active == FLAG_ON));
+#define inv_upgrade_has_source (!(being_upgraded == FLAG_ON && upgradeable_active == FLAG_OFF));
+#define inv_upgrader_mode_consistency (
+    ((upgrader_mode[0] == U_IDLE) && upgradeable_active == FLAG_OFF && being_upgraded == FLAG_OFF)
+    || ((upgrader_mode[0] == U_READ) && upgradeable_active == FLAG_ON && writer_active == FLAG_OFF)
+    || ((upgrader_mode[0] == U_WRITE) && writer_active == FLAG_ON && upgradeable_active == FLAG_OFF && being_upgraded == FLAG_OFF)
+);
+
+#define goal_two_readers (reader_count == MAX_READERS);
+#define goal_writer_mode (writer_active == FLAG_ON);
+#define goal_upgrade_pending (being_upgraded == FLAG_ON);
+#define goal_upgraded_writer (upgrader_mode[0] == U_WRITE);
+#define goal_upgrade_roundtrip (upgrade_committed_once == FLAG_ON && upgrader_mode[0] == U_READ && upgradeable_active == FLAG_ON);
+#define goal_wake_one (wake_signal == WAKE_ONE);
+#define goal_wake_all (wake_signal == WAKE_ALL);
+
+#define bad_negative_reader_count (reader_count < 0);
+#define bad_reader_overflow (reader_count > MAX_READERS);
+#define bad_writer_with_readers (writer_active == FLAG_ON && reader_count > 0);
+#define bad_writer_with_upreader (writer_active == FLAG_ON && upgradeable_active == FLAG_ON);
+#define bad_upgrade_without_upreader (being_upgraded == FLAG_ON && upgradeable_active == FLAG_OFF);
+#define bad_two_plain_writers (ordinary_writer_count > 1);
+#define bad_idle_upgrader_marked (upgrader_mode[0] == U_IDLE && (upgradeable_active == FLAG_ON || being_upgraded == FLAG_ON));
+#define bad_write_mode_without_writer_flag (upgrader_mode[0] == U_WRITE && writer_active == FLAG_OFF);
+
+// Step 7 final assembled PAT assertions
+
+#assert System() deadlockfree; // Expected: True
+#assert System() |= []inv_reader_bound; // Expected: True
+#assert System() |= []inv_reader_tracking; // Expected: True
+#assert System() |= []inv_writer_bound; // Expected: True
+#assert System() |= []inv_no_writer_with_readers; // Expected: True
+#assert System() |= []inv_no_writer_with_upreader; // Expected: True
+#assert System() |= []inv_upgrade_has_source; // Expected: True
+#assert System() |= []inv_upgrader_mode_consistency; // Expected: True
+#assert System() reaches goal_two_readers; // Expected: True
+#assert System() reaches goal_writer_mode; // Expected: True
+#assert System() reaches goal_upgrade_pending; // Expected: True
+#assert System() reaches goal_upgraded_writer; // Expected: True
+#assert System() reaches goal_upgrade_roundtrip; // Expected: True
+#assert System() reaches goal_wake_one; // Expected: True
+#assert System() reaches goal_wake_all; // Expected: True
+#assert System() reaches bad_negative_reader_count; // Expected: False
+#assert System() reaches bad_reader_overflow; // Expected: False
+#assert System() reaches bad_writer_with_readers; // Expected: False
+#assert System() reaches bad_writer_with_upreader; // Expected: False
+#assert System() reaches bad_upgrade_without_upreader; // Expected: False
+#assert System() reaches bad_two_plain_writers; // Expected: False
+#assert System() reaches bad_idle_upgrader_marked; // Expected: False
+#assert System() reaches bad_write_mode_without_writer_flag; // Expected: False

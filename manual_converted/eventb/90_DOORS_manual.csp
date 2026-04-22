@@ -1,0 +1,91 @@
+#define PNUM 3;
+#define DNUM 12;
+#define NONEP 3;
+#define NONED 12;
+#define OUTSIDE 1;
+
+enum {idle, green_wait, red_wait, acking};
+
+// sit in the Event-B model, extended with one dummy entry to make sentinel indexing safe.
+var person_loc[PNUM + 1]:{1..10} = [OUTSIDE, OUTSIDE, OUTSIDE, OUTSIDE];
+
+// dap in the Event-B model, extended with one dummy person entry.
+var pending_door[PNUM + 1]:{0..12} = [NONED, NONED, NONED, NONED];
+
+// Concrete door topology from doors_ctx3, with a dummy final entry for NONED.
+var door_org[DNUM + 1]:{1..10} = [1, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1];
+var door_dst[DNUM + 1]:{1..10} = [2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1];
+
+// Per-door controller state replacing the Event-B door-indexed message sets.
+var door_phase[DNUM + 1]:{0..3} = [idle(13)];
+var door_requester[DNUM + 1]:{0..3} = [NONEP(13)];
+var door_pending_owner[DNUM + 1]:{0..3} = [NONEP(13)];
+
+// Concrete authorization relation aut from doors_ctx1.
+#define authorized(p, l) (((p) == 0 && ((l) == 1 || (l) == 3 || (l) == 4 || (l) == 6)) || ((p) == 1 && ((l) == 1 || (l) == 2 || (l) == 7 || (l) == 10)) || ((p) == 2 && ((l) == 1 || (l) == 4 || (l) == 5 || (l) == 6)));
+
+// Valid accept condition from doors_4 accept, using the simplified per-door state.
+#define request_valid(p, d) (person_loc[p] == door_org[d] && call(authorized, p, door_dst[d]) && pending_door[p] == NONED);
+
+System() =
+    ([] d:{0..DNUM-1} @ [] p:{0..PNUM-1} @ [door_phase[d] == idle && call(request_valid, p, d)]
+        accept.(p + 1).(d + 1){door_phase[d] = green_wait; door_requester[d] = p; door_pending_owner[d] = p; pending_door[p] = d;} -> System()) [] // accept a valid request on an idle door
+    ([] d:{0..DNUM-1} @ [] p:{0..PNUM-1} @ [door_phase[d] == idle && !call(request_valid, p, d)]
+        refuse.(p + 1).(d + 1){door_phase[d] = red_wait; door_requester[d] = p; door_pending_owner[d] = NONEP;} -> System()) [] // refuse an invalid request on an idle door
+    ([] d:{0..DNUM-1} @ [door_phase[d] == green_wait]
+        pass.(d + 1){person_loc[door_requester[d]] = door_dst[d]; pending_door[door_requester[d]] = NONED; door_pending_owner[d] = NONEP; door_phase[d] = acking;} -> System()) [] // move the requester through an accepted door
+    ([] d:{0..DNUM-1} @ [door_phase[d] == green_wait]
+        off_grn.(d + 1){pending_door[door_requester[d]] = NONED; door_pending_owner[d] = NONEP; door_phase[d] = acking;} -> System()) [] // withdraw a green permission without movement
+    ([] d:{0..DNUM-1} @ [door_phase[d] == red_wait]
+        off_red.(d + 1){door_phase[d] = acking;} -> System()) [] // clear a refusal indication and wait for acknowledgment
+    ([] d:{0..DNUM-1} @ [door_phase[d] == acking]
+        ACKN.(d + 1){door_phase[d] = idle; door_requester[d] = NONEP; door_pending_owner[d] = NONEP;} -> System()); // acknowledge completion and free the door
+
+// Event-B-inspired safety predicates.
+#define SAFE_INV1_PENDING_REGION_MATCHES_DAP_RANGE (&&d:{0..DNUM-1}@(((door_phase[d] == green_wait) && (door_pending_owner[d] != NONEP)) || ((door_phase[d] != green_wait) && (door_pending_owner[d] == NONEP)))); // abstraction of doors_4 inv1
+#define SAFE_INV2_PENDING_PERSON_AT_ORIGIN (&&p:{0..PNUM-1}@((pending_door[p] == NONED) || (person_loc[p] == door_org[pending_door[p]]))); // abstraction of doors_2 inv2
+#define SAFE_INV3_PENDING_DEST_IS_AUTHORIZED (&&p:{0..PNUM-1}@((pending_door[p] == NONED) || call(authorized, p, door_dst[pending_door[p]]))); // abstraction of doors_2 inv3
+#define SAFE_INV4_RED_DISJOINT_FROM_PENDING (&&d:{0..DNUM-1}@((door_phase[d] != red_wait) || (door_pending_owner[d] == NONEP))); // abstraction of doors_2 inv4 and doors_4 inv5/inv6
+#define SAFE_INV5_PENDING_LINK_IS_CONSISTENT ((&&p:{0..PNUM-1}@((pending_door[p] == NONED) || (door_pending_owner[pending_door[p]] == p))) && (&&d:{0..DNUM-1}@((door_pending_owner[d] == NONEP) || (pending_door[door_pending_owner[d]] == d)))); // abstraction of doors_2 inv1 and doors_3 inv3
+#define SAFE_INV8_GREEN_IMPLIES_ACCEPTED_REQUEST (&&d:{0..DNUM-1}@((door_phase[d] != green_wait) || (door_pending_owner[d] != NONEP))); // abstraction of doors_4 inv8
+#define SAFE_INV9_RED_IMPLIES_REFUSED_REQUEST (&&d:{0..DNUM-1}@((door_phase[d] != red_wait) || (door_pending_owner[d] == NONEP && door_requester[d] != NONEP))); // abstraction of doors_4 inv9
+
+// Reachability checks show that the model is not vacuous.
+#define GOAL_P1_REACHES_LOCATION_4 (person_loc[0] == 4);
+#define GOAL_P2_REACHES_LOCATION_2 (person_loc[1] == 2);
+#define GOAL_REFUSAL_ON_DOOR_4 (door_phase[3] == red_wait);
+#define GOAL_TWO_DOORS_ACTIVE (door_phase[0] == green_wait && door_phase[6] == red_wait);
+#define GOAL_THREE_DOORS_ACTIVE (door_phase[0] == green_wait && door_phase[6] == red_wait && door_phase[11] == red_wait);
+
+// Negative checks that should be FALSE in PAT.
+#define BAD_PENDING_REGION_MISMATCH (!SAFE_INV1_PENDING_REGION_MATCHES_DAP_RANGE);
+#define BAD_PENDING_AT_WRONG_ORIGIN (!SAFE_INV2_PENDING_PERSON_AT_ORIGIN);
+#define BAD_PENDING_WITHOUT_AUTH (!SAFE_INV3_PENDING_DEST_IS_AUTHORIZED);
+#define BAD_RED_WITH_PENDING_OWNER (!SAFE_INV4_RED_DISJOINT_FROM_PENDING);
+#define BAD_BROKEN_PENDING_LINK (!SAFE_INV5_PENDING_LINK_IS_CONSISTENT);
+#define BAD_GREEN_WITHOUT_PENDING_OWNER (!SAFE_INV8_GREEN_IMPLIES_ACCEPTED_REQUEST);
+#define BAD_RED_WITHOUT_REQUESTER (!SAFE_INV9_RED_IMPLIES_REFUSED_REQUEST);
+
+#assert System() deadlockfree; // Expected: True
+
+#assert System() |= []SAFE_INV1_PENDING_REGION_MATCHES_DAP_RANGE; // Expected: True
+#assert System() |= []SAFE_INV2_PENDING_PERSON_AT_ORIGIN; // Expected: True
+#assert System() |= []SAFE_INV3_PENDING_DEST_IS_AUTHORIZED; // Expected: True
+#assert System() |= []SAFE_INV4_RED_DISJOINT_FROM_PENDING; // Expected: True
+#assert System() |= []SAFE_INV5_PENDING_LINK_IS_CONSISTENT; // Expected: True
+#assert System() |= []SAFE_INV8_GREEN_IMPLIES_ACCEPTED_REQUEST; // Expected: True
+#assert System() |= []SAFE_INV9_RED_IMPLIES_REFUSED_REQUEST; // Expected: True
+
+#assert System() reaches GOAL_P1_REACHES_LOCATION_4; // Expected: True
+#assert System() reaches GOAL_P2_REACHES_LOCATION_2; // Expected: True
+#assert System() reaches GOAL_REFUSAL_ON_DOOR_4; // Expected: True
+#assert System() reaches GOAL_TWO_DOORS_ACTIVE; // Expected: True
+#assert System() reaches GOAL_THREE_DOORS_ACTIVE; // Expected: True
+
+#assert System() reaches BAD_PENDING_REGION_MISMATCH; // Expected: False
+#assert System() reaches BAD_PENDING_AT_WRONG_ORIGIN; // Expected: False
+#assert System() reaches BAD_PENDING_WITHOUT_AUTH; // Expected: False
+#assert System() reaches BAD_RED_WITH_PENDING_OWNER; // Expected: False
+#assert System() reaches BAD_BROKEN_PENDING_LINK; // Expected: False
+#assert System() reaches BAD_GREEN_WITHOUT_PENDING_OWNER; // Expected: False
+#assert System() reaches BAD_RED_WITHOUT_REQUESTER; // Expected: False

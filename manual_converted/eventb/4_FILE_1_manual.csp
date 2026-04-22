@@ -1,0 +1,59 @@
+#define N 3;
+
+enum {none, d0, d1, d2};
+
+var f[N] = [d0, d1, d2];
+var h[N] = [none, none, none];
+
+var r:{1..N+1} = 1; // next file position to receive
+var s:{1..N+1} = 1; // next file position to send
+var d = none; // one-slot transfer buffer
+var p:{0..1} = 1; // parity bit attached to s
+var q:{0..1} = 1; // parity bit attached to r
+var b:{0..1} = 0; // completion flag
+
+System() =
+    ([b == 0 && p == q && s != N + 1]
+        send{d = f[s - 1]; s = s + 1; p = 1 - p;} -> System()) [] // load the next file element into the one-slot buffer
+    ([b == 0 && p != q]
+        receive{h[r - 1] = d; r = r + 1; q = 1 - q;} -> System()) [] // consume the buffered element into the received prefix
+    ([b == 0 && r == N + 1]
+        final{b = 1;} -> Skip); // complete with no further behavior, matching the Event-B machine
+
+#define SAFE_P_TRACKS_S (p == (s % 2));
+#define SAFE_Q_TRACKS_R (q == (r % 2));
+#define SAFE_SEND_RECEIVE_DISTANCE (s == r || s == r + 1);
+#define SAFE_COUNTER_BOUNDS (1 <= r && r <= s && s <= N + 1);
+#define SAFE_COMPLETE_ONLY_AT_END (!(b == 1) || (r == N + 1 && s == N + 1));
+#define SAFE_FINISHED_HAS_FULL_HISTORY (!(b == 1) || (h[0] != none && h[1] != none && h[2] != none));
+
+#define GOAL_ONE_ITEM_IN_FLIGHT (s == r + 1);
+#define GOAL_READY_TO_FINALIZE (r == N + 1 && b == 0);
+#define GOAL_TRANSFER_COMPLETE (b == 1);
+
+#define BAD_P_OUT_OF_SYNC (p != (s % 2));
+#define BAD_Q_OUT_OF_SYNC (q != (r % 2));
+#define BAD_TWO_ITEMS_IN_FLIGHT (s > r + 1);
+#define BAD_RECEIVER_AHEAD_OF_SENDER (r > s);
+#define BAD_EARLY_COMPLETION (b == 1 && (r != N + 1 || s != N + 1));
+#define BAD_FINISHED_WITH_MISSING_HISTORY (b == 1 && (h[0] == none || h[1] == none || h[2] == none));
+
+#assert System() deadlockfree; // Expected: True
+
+#assert System() |= []SAFE_P_TRACKS_S; // Expected: True
+#assert System() |= []SAFE_Q_TRACKS_R; // Expected: True
+#assert System() |= []SAFE_SEND_RECEIVE_DISTANCE; // Expected: True
+#assert System() |= []SAFE_COUNTER_BOUNDS; // Expected: True
+#assert System() |= []SAFE_COMPLETE_ONLY_AT_END; // Expected: True
+#assert System() |= []SAFE_FINISHED_HAS_FULL_HISTORY; // Expected: True
+
+#assert System() reaches GOAL_ONE_ITEM_IN_FLIGHT; // Expected: True
+#assert System() reaches GOAL_READY_TO_FINALIZE; // Expected: True
+#assert System() reaches GOAL_TRANSFER_COMPLETE; // Expected: True
+
+#assert System() reaches BAD_P_OUT_OF_SYNC; // Expected: False
+#assert System() reaches BAD_Q_OUT_OF_SYNC; // Expected: False
+#assert System() reaches BAD_TWO_ITEMS_IN_FLIGHT; // Expected: False
+#assert System() reaches BAD_RECEIVER_AHEAD_OF_SENDER; // Expected: False
+#assert System() reaches BAD_EARLY_COMPLETION; // Expected: False
+#assert System() reaches BAD_FINISHED_WITH_MISSING_HISTORY; // Expected: False

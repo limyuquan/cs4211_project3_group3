@@ -1,0 +1,123 @@
+//@@rwmutex@@
+
+var READER = 0;
+var WRITER = false;
+var UPGRADABLE_READER = false;
+var BEING_UPGRADED = false;
+
+
+#define MAX_READER 2;
+
+
+Reader(id) = try_read.id
+-> (
+	ifa (!WRITER && !BEING_UPGRADED && READER <= MAX_READER) {
+		r_okay.id {
+			READER = READER + 1;
+		} -> ReaderHeld(id)
+	}
+	[]
+	ifa (WRITER || BEING_UPGRADED || READER > MAX_READER) {
+		r_fail.id -> Reader(id)
+	}
+);
+
+ReaderHeld(id) = r_criticalsection.id
+-> r_release.id {
+	READER = READER - 1;
+} -> Reader(id);
+
+
+Writer(id) = try_write.id
+-> (
+	ifa (!WRITER && READER == 0 && !UPGRADABLE_READER && !BEING_UPGRADED) {
+		w_okay.id {
+			WRITER = true;
+		} -> WriterHeld(id)
+	}
+	[]
+	ifa (WRITER || READER > 0 || UPGRADABLE_READER || BEING_UPGRADED) {
+		w_fail.id -> Writer(id)
+	}
+);
+
+WriterHeld(id) = w_criticalsection.id
+-> (
+	w_release.id {
+		WRITER = false;
+	} -> Writer(id)
+	[]
+	w_downgrade.id -> Downgrade(id)
+);
+
+Downgrade(id) = try_downgrade.id
+-> (
+	ifa (WRITER) {
+		dg_okay.id {
+			WRITER = false;
+			UPGRADABLE_READER = true;
+		} -> UpReaderHeld(id)
+	}
+	[]
+	ifa (!WRITER) {
+		dg_fail.id -> WriterHeld(id)
+	}
+);
+
+
+UpReader(id) = try_upread.id
+-> (
+	ifa (!WRITER && !UPGRADABLE_READER) {
+		ur_okay.id {
+			UPGRADABLE_READER = true;
+		} -> UpReaderHeld(id)
+	}
+	[]
+	ifa (WRITER || UPGRADABLE_READER) {
+		ur_fail.id -> UpReader(id)
+	}
+);
+
+UpReaderHeld(id) = ur_criticalsection.id
+-> (ur_release.id {
+		UPGRADABLE_READER = false;
+	} -> UpReader(id)
+	[]
+	ur_upgrade.id {
+		BEING_UPGRADED = true;
+	} -> Upgrade(id)
+);
+
+Upgrade(id) = try_upgrade.id
+-> (
+	ifa (UPGRADABLE_READER && BEING_UPGRADED && !WRITER && READER == 0) {
+		ur_okay.id {
+			WRITER = true;
+			BEING_UPGRADED = false;
+			UPGRADABLE_READER = false;
+		} -> WriterHeld(id)
+	}
+	[]
+	ifa (!UPGRADABLE_READER || !BEING_UPGRADED || WRITER || READER > 0) {
+		up_fail.id -> Upgrade(id)
+	}
+);
+
+
+System() = Reader(0) ||| Reader(1) ||| Writer(0) ||| Writer(1) ||| UpReader(0);
+#assert System() deadlockfree;
+
+#define BAD_WRITE_WITH_READ (WRITER && READER > 0);
+#assert System() reaches BAD_WRITE_WITH_READ;
+
+#define BAD_NEGATIVE_READER (READER < 0);
+#assert System() reaches BAD_NEGATIVE_READER;
+
+#define BAD_EXCEED_MAX_READER (READER > MAX_READER);
+#assert System() reaches BAD_EXCEED_MAX_READER;
+
+#define BAD_BEING_UPGRADED_WITHOUT_UPGRADABLE_READER (BEING_UPGRADED && !UPGRADABLE_READER);
+#assert System() reaches BAD_BEING_UPGRADED_WITHOUT_UPGRADABLE_READER;
+
+#define BAD_WRITE_WITH_UPREAD (WRITER && UPGRADABLE_READER);
+#assert System() reaches BAD_WRITE_WITH_UPREAD;

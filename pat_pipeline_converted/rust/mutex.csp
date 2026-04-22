@@ -1,0 +1,49 @@
+//@@mutex_reference@@
+
+#define MUTEX_FREE 0;
+#define MUTEX_BUSY 1;
+
+var lock_state = MUTEX_FREE;
+var holder_count = 0;
+
+Contender(id) =
+    [lock_state == MUTEX_FREE && holder_count == 0] acquire.id{
+        lock_state = MUTEX_BUSY;
+        holder_count = 1;
+    } -> InCritical(id)
+    []
+    [lock_state == MUTEX_BUSY && holder_count == 1] blocked.id -> Contender(id);
+
+InCritical(id) = criticalsection.id
+-> release.id{
+    lock_state = MUTEX_FREE;
+    holder_count = 0;
+} -> Contender(id);
+
+System() = ||| i:{0..2} @ Contender(i);
+
+#define inv_owner_bound (holder_count <= 1);
+#define inv_lock_holder_consistency (((lock_state == MUTEX_BUSY) && holder_count == 1) || ((lock_state == MUTEX_FREE) && holder_count == 0));
+#define REACH_LOCKED (lock_state == MUTEX_BUSY);
+#define BAD_MULTIPLE_HOLDERS (holder_count > 1);
+#define BAD_NEGATIVE_HOLDERS (holder_count < 0);
+#define BAD_UNLOCKED_WITH_HOLDERS ((lock_state == MUTEX_FREE) && holder_count > 0);
+#define BAD_LOCKED_WITHOUT_HOLDERS ((lock_state == MUTEX_BUSY) && holder_count == 0);
+
+// Step 7 final assembled PAT assertions
+
+#assert System() deadlockfree; // Expected: True
+
+#assert System() |= []inv_owner_bound; // Expected: True
+
+#assert System() |= []inv_lock_holder_consistency; // Expected: True
+
+#assert System() reaches REACH_LOCKED; // Expected: True
+
+#assert System() reaches BAD_MULTIPLE_HOLDERS; // Expected: False
+
+#assert System() reaches BAD_NEGATIVE_HOLDERS; // Expected: False
+
+#assert System() reaches BAD_UNLOCKED_WITH_HOLDERS; // Expected: False
+
+#assert System() reaches BAD_LOCKED_WITHOUT_HOLDERS; // Expected: False

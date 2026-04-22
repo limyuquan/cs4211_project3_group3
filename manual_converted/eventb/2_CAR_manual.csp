@@ -1,0 +1,148 @@
+// PAT model for 2_CAR
+// modeling assumption: instantiate Event-B context constant d with d = 3.
+
+#define d 3; // concrete capacity bound used for pat checking
+enum {green, red, on, off}; // colors and sensor values used by the model
+
+// Logical counts a/b/c track the abstract traffic state.
+var a:{0..d} = 0; // logical cars on the outbound mainland-to-island lane
+var b:{0..d} = 0; // logical cars in the island holding area
+var c:{0..d} = 0; // logical cars on the return island-to-mainland lane
+
+// Controller state.
+var ml_tl = red; // mainland traffic light color
+var il_tl = red; // island traffic light color
+var il_pass:{0..1} = 1; // island turn marker
+var ml_pass:{0..1} = 1; // mainland turn marker
+
+// Physical counts A/B/C track the sensor-facing state.
+var A:{0..d} = 0; // physical cars on the outbound mainland-to-island lane
+var B:{0..d} = 0; // physical cars in the island holding area
+var C:{0..d} = 0; // physical cars on the return island-to-mainland lane
+
+// Sensor relays and transient flags.
+var ML_OUT_SR = off; // mainland outbound sensor relay
+var ML_IN_SR = off; // mainland inbound sensor relay
+var IL_OUT_SR = off; // island outbound sensor relay
+var IL_IN_SR = off; // island inbound sensor relay
+var ml_out_10:{0..1} = 0; // pending mainland outbound logical update
+var il_out_10:{0..1} = 0; // pending island outbound logical update
+var ml_in_10:{0..1} = 0; // pending mainland inbound logical update
+var il_in_10:{0..1} = 0; // pending island inbound logical update
+
+System() =
+    ([ (ml_out_10 == 1) && (a + b + 1 < d) ] ML_out1{a = a + 1; ml_pass = 1; ml_out_10 = 0;} -> System()) [] // move one mainland car into the logical outbound count
+    ([ (ml_out_10 == 1) && (a + b + 1 == d) ] ML_out2{a = a + 1; ml_tl = red; ml_pass = 1; ml_out_10 = 0;} -> System()) [] // same as ml_out1 but close mainland entry at capacity
+    ([ (il_out_10 == 1) && (b > 1) ] IL_out1{b = b - 1; c = c + 1; il_pass = 1; il_out_10 = 0;} -> System()) [] // move one island car into the logical return flow
+    ([ (il_out_10 == 1) && (b == 1) ] IL_out2{b = b - 1; il_tl = red; c = c + 1; il_pass = 1; il_out_10 = 0;} -> System()) [] // same as il_out1 but turn island light red when the island empties
+    ([ (ml_tl == red) && (a + b < d) && (c == 0) && (il_pass == 1) && (il_out_10 == 0) ] ML_tl_green{ml_tl = green; il_tl = red; ml_pass = 0;} -> System()) [] // give mainland the green light when return traffic is clear
+    ([ (il_tl == red) && (0 < b) && (a == 0) && (ml_pass == 1) && (ml_out_10 == 0) ] IL_tl_green{il_tl = green; ml_tl = red; il_pass = 0;} -> System()) [] // give island the green light when outbound traffic is clear
+    ([ (ml_in_10 == 1) && (c > 0) ] ML_in{c = c - 1; ml_in_10 = 0;} -> System()) [] // complete a logical mainland arrival from the return lane
+    ([ (il_in_10 == 1) && (0 < a) ] IL_in{a = a - 1; b = b + 1; il_in_10 = 0;} -> System()) [] // complete a logical island arrival from the outbound lane
+    ([ (ML_OUT_SR == off) && (ml_out_10 == 0) ] ML_OUT_ARR{ML_OUT_SR = on;} -> System()) [] // detect a car at the mainland outbound sensor
+    ([ (ML_IN_SR == off) && (ml_in_10 == 0) && (C > 0) ] ML_IN_ARR{ML_IN_SR = on;} -> System()) [] // detect a car at the mainland inbound sensor
+    ([ (IL_IN_SR == off) && (il_in_10 == 0) && (A > 0) ] IL_IN_ARR{IL_IN_SR = on;} -> System()) [] // detect a car at the island inbound sensor
+    ([ (IL_OUT_SR == off) && (il_out_10 == 0) && (B > 0) ] IL_OUT_ARR{IL_OUT_SR = on;} -> System()) [] // detect a car at the island outbound sensor
+    ([ (ML_OUT_SR == on) && (ml_tl == green) ] ML_OUT_DEP{ML_OUT_SR = off; ml_out_10 = 1; A = A + 1;} -> System()) [] // commit a mainland departure into the physical outbound count
+    ([ (ML_IN_SR == on) ] ML_IN_DEP{ML_IN_SR = off; ml_in_10 = 1; C = C - 1;} -> System()) [] // commit a mainland arrival and reduce the physical return count
+    ([ (IL_IN_SR == on) ] IL_IN_DEP{IL_IN_SR = off; il_in_10 = 1; A = A - 1; B = B + 1;} -> System()) [] // move one physical car from outbound lane to island holding area
+    ([ (IL_OUT_SR == on) && (il_tl == green) ] IL_OUT_DEP{IL_OUT_SR = off; il_out_10 = 1; B = B - 1; C = C + 1;} -> System()); // move one physical car from island holding area to return lane
+
+// Event-B invariants translated into PAT state predicates.
+#define SAFE_ISLAND_IN_SENSOR_IMPLIES_OUTBOUND_CAR (!(IL_IN_SR == on) || (A > 0)); // inv1
+#define SAFE_ISLAND_OUT_SENSOR_IMPLIES_ISLAND_CAR (!(IL_OUT_SR == on) || (B > 0)); // inv2
+#define SAFE_MAINLAND_IN_SENSOR_IMPLIES_RETURN_CAR (!(ML_IN_SR == on) || (C > 0)); // inv3
+#define SAFE_MAINLAND_PENDING_DEPARTURE_REQUIRES_GREEN (!(ml_out_10 == 1) || (ml_tl == green)); // inv4
+#define SAFE_ISLAND_PENDING_DEPARTURE_REQUIRES_GREEN (!(il_out_10 == 1) || (il_tl == green)); // inv5
+#define SAFE_ISLAND_IN_SENSOR_EXCLUDES_PENDING_INBOUND (!(IL_IN_SR == on) || (il_in_10 == 0)); // inv6
+#define SAFE_ISLAND_OUT_SENSOR_EXCLUDES_PENDING_OUTBOUND (!(IL_OUT_SR == on) || (il_out_10 == 0)); // inv7
+#define SAFE_MAINLAND_IN_SENSOR_EXCLUDES_PENDING_INBOUND (!(ML_IN_SR == on) || (ml_in_10 == 0)); // inv8
+#define SAFE_MAINLAND_OUT_SENSOR_EXCLUDES_PENDING_OUTBOUND (!(ML_OUT_SR == on) || (ml_out_10 == 0)); // inv9
+#define SAFE_OUTBOUND_COUNTS_MATCH_WHEN_BOTH_TRANSIENTS_SET (!(il_in_10 == 1 && ml_out_10 == 1) || (A == a)); // inv10
+#define SAFE_OUTBOUND_PHYSICAL_AHEAD_DURING_MAINLAND_PENDING (!(il_in_10 == 0 && ml_out_10 == 1) || (A == a + 1)); // inv11
+#define SAFE_OUTBOUND_LOGICAL_AHEAD_DURING_ISLAND_PENDING (!(il_in_10 == 1 && ml_out_10 == 0) || (A == a - 1)); // inv12
+#define SAFE_OUTBOUND_COUNTS_MATCH_WHEN_IDLE (!(il_in_10 == 0 && ml_out_10 == 0) || (A == a)); // inv13
+#define SAFE_ISLAND_COUNTS_MATCH_WHEN_BOTH_TRANSIENTS_SET (!(il_in_10 == 1 && il_out_10 == 1) || (B == b)); // inv14
+#define SAFE_ISLAND_PHYSICAL_AHEAD_DURING_INBOUND_PENDING (!(il_in_10 == 1 && il_out_10 == 0) || (B == b + 1)); // inv15
+#define SAFE_ISLAND_LOGICAL_AHEAD_DURING_OUTBOUND_PENDING (!(il_in_10 == 0 && il_out_10 == 1) || (B == b - 1)); // inv16
+#define SAFE_ISLAND_COUNTS_MATCH_WHEN_IDLE (!(il_in_10 == 0 && il_out_10 == 0) || (B == b)); // inv17
+#define SAFE_RETURN_COUNTS_MATCH_WHEN_BOTH_TRANSIENTS_SET (!(il_out_10 == 1 && ml_in_10 == 1) || (C == c)); // inv18
+#define SAFE_RETURN_PHYSICAL_AHEAD_DURING_ISLAND_PENDING (!(il_out_10 == 1 && ml_in_10 == 0) || (C == c + 1)); // inv19
+#define SAFE_RETURN_LOGICAL_AHEAD_DURING_MAINLAND_PENDING (!(il_out_10 == 0 && ml_in_10 == 1) || (C == c - 1)); // inv20
+#define SAFE_RETURN_COUNTS_MATCH_WHEN_IDLE (!(il_out_10 == 0 && ml_in_10 == 0) || (C == c)); // inv21
+#define SAFE_BRIDGE_NEVER_CARRIES_BOTH_DIRECTIONS (A == 0 || C == 0); // inv22
+#define SAFE_TOTAL_PHYSICAL_CARS_WITHIN_CAPACITY (A + B + C <= d); // inv23
+#define SAFE_OUTBOUND_PHYSICAL_COUNT_NONNEGATIVE (A >= 0); // inv24
+#define SAFE_ISLAND_PHYSICAL_COUNT_NONNEGATIVE (B >= 0); // inv25
+#define SAFE_RETURN_PHYSICAL_COUNT_NONNEGATIVE (C >= 0); // inv26
+
+// Reachability sanity checks used to show the model is not vacuous.
+#define GOAL_MAINLAND_GREEN (ml_tl == green); // mainland can get a green light
+#define GOAL_ISLAND_GREEN (il_tl == green); // island can get a green light
+#define GOAL_A_POSITIVE (A > 0); // a car can enter the outbound physical lane
+#define GOAL_B_POSITIVE (B > 0); // a car can reach the island holding area
+#define GOAL_C_POSITIVE (C > 0); // a car can enter the return physical lane
+
+// Negative safety checks written as explicit bad states.
+#define BAD_ISLAND_IN_SENSOR_WITHOUT_OUTBOUND_CAR (IL_IN_SR == on && A == 0); // island inbound sensor fires without a car on the outbound lane
+#define BAD_ISLAND_OUT_SENSOR_WITHOUT_ISLAND_CAR (IL_OUT_SR == on && B == 0); // island outbound sensor fires without a car on the island
+#define BAD_MAINLAND_IN_SENSOR_WITHOUT_RETURN_CAR (ML_IN_SR == on && C == 0); // mainland inbound sensor fires without a returning car
+#define BAD_MAINLAND_PENDING_DEPARTURE_ON_RED (ml_out_10 == 1 && ml_tl == red); // mainland pending departure must not coexist with a red light
+#define BAD_ISLAND_PENDING_DEPARTURE_ON_RED (il_out_10 == 1 && il_tl == red); // island pending departure must not coexist with a red light
+#define BAD_ISLAND_SENSOR_AND_PENDING_INBOUND (IL_IN_SR == on && il_in_10 == 1); // island inbound sensor and its pending logical update cannot overlap
+#define BAD_ISLAND_SENSOR_AND_PENDING_OUTBOUND (IL_OUT_SR == on && il_out_10 == 1); // island outbound sensor and its pending logical update cannot overlap
+#define BAD_MAINLAND_SENSOR_AND_PENDING_INBOUND (ML_IN_SR == on && ml_in_10 == 1); // mainland inbound sensor and its pending logical update cannot overlap
+#define BAD_MAINLAND_SENSOR_AND_PENDING_OUTBOUND (ML_OUT_SR == on && ml_out_10 == 1); // mainland outbound sensor and its pending logical update cannot overlap
+#define BAD_OUTBOUND_COUNTS_MISALIGNED_IDLE (il_in_10 == 0 && ml_out_10 == 0 && A != a); // outbound physical and logical counts must match when no transient is active
+#define BAD_ISLAND_COUNTS_MISALIGNED_IDLE (il_in_10 == 0 && il_out_10 == 0 && B != b); // island physical and logical counts must match when no transient is active
+#define BAD_RETURN_COUNTS_MISALIGNED_IDLE (il_out_10 == 0 && ml_in_10 == 0 && C != c); // return-lane physical and logical counts must match when no transient is active
+#define BAD_BIDIRECTIONAL_BRIDGE_USE (A > 0 && C > 0); // the single-lane bridge cannot carry both directions at once
+#define BAD_CAPACITY_EXCEEDED (A + B + C > d); // total physical cars must stay within the chosen bound
+
+#assert System() |= []SAFE_ISLAND_IN_SENSOR_IMPLIES_OUTBOUND_CAR; // Expected: True
+#assert System() |= []SAFE_ISLAND_OUT_SENSOR_IMPLIES_ISLAND_CAR; // Expected: True
+#assert System() |= []SAFE_MAINLAND_IN_SENSOR_IMPLIES_RETURN_CAR; // Expected: True
+#assert System() |= []SAFE_MAINLAND_PENDING_DEPARTURE_REQUIRES_GREEN; // Expected: True
+#assert System() |= []SAFE_ISLAND_PENDING_DEPARTURE_REQUIRES_GREEN; // Expected: True
+#assert System() |= []SAFE_ISLAND_IN_SENSOR_EXCLUDES_PENDING_INBOUND; // Expected: True
+#assert System() |= []SAFE_ISLAND_OUT_SENSOR_EXCLUDES_PENDING_OUTBOUND; // Expected: True
+#assert System() |= []SAFE_MAINLAND_IN_SENSOR_EXCLUDES_PENDING_INBOUND; // Expected: True
+#assert System() |= []SAFE_MAINLAND_OUT_SENSOR_EXCLUDES_PENDING_OUTBOUND; // Expected: True
+#assert System() |= []SAFE_OUTBOUND_COUNTS_MATCH_WHEN_BOTH_TRANSIENTS_SET; // Expected: True
+#assert System() |= []SAFE_OUTBOUND_PHYSICAL_AHEAD_DURING_MAINLAND_PENDING; // Expected: True
+#assert System() |= []SAFE_OUTBOUND_LOGICAL_AHEAD_DURING_ISLAND_PENDING; // Expected: True
+#assert System() |= []SAFE_OUTBOUND_COUNTS_MATCH_WHEN_IDLE; // Expected: True
+#assert System() |= []SAFE_ISLAND_COUNTS_MATCH_WHEN_BOTH_TRANSIENTS_SET; // Expected: True
+#assert System() |= []SAFE_ISLAND_PHYSICAL_AHEAD_DURING_INBOUND_PENDING; // Expected: True
+#assert System() |= []SAFE_ISLAND_LOGICAL_AHEAD_DURING_OUTBOUND_PENDING; // Expected: True
+#assert System() |= []SAFE_ISLAND_COUNTS_MATCH_WHEN_IDLE; // Expected: True
+#assert System() |= []SAFE_RETURN_COUNTS_MATCH_WHEN_BOTH_TRANSIENTS_SET; // Expected: True
+#assert System() |= []SAFE_RETURN_PHYSICAL_AHEAD_DURING_ISLAND_PENDING; // Expected: True
+#assert System() |= []SAFE_RETURN_LOGICAL_AHEAD_DURING_MAINLAND_PENDING; // Expected: True
+#assert System() |= []SAFE_RETURN_COUNTS_MATCH_WHEN_IDLE; // Expected: True
+#assert System() |= []SAFE_BRIDGE_NEVER_CARRIES_BOTH_DIRECTIONS; // Expected: True
+#assert System() |= []SAFE_TOTAL_PHYSICAL_CARS_WITHIN_CAPACITY; // Expected: True
+#assert System() |= []SAFE_OUTBOUND_PHYSICAL_COUNT_NONNEGATIVE; // Expected: True
+#assert System() |= []SAFE_ISLAND_PHYSICAL_COUNT_NONNEGATIVE; // Expected: True
+#assert System() |= []SAFE_RETURN_PHYSICAL_COUNT_NONNEGATIVE; // Expected: True
+#assert System() deadlockfree; // Expected: True
+#assert System() reaches GOAL_MAINLAND_GREEN; // Expected: True
+#assert System() reaches GOAL_ISLAND_GREEN; // Expected: True
+#assert System() reaches GOAL_A_POSITIVE; // Expected: True
+#assert System() reaches GOAL_B_POSITIVE; // Expected: True
+#assert System() reaches GOAL_C_POSITIVE; // Expected: True
+
+#assert System() reaches BAD_ISLAND_IN_SENSOR_WITHOUT_OUTBOUND_CAR; // Expected: False
+#assert System() reaches BAD_ISLAND_OUT_SENSOR_WITHOUT_ISLAND_CAR; // Expected: False
+#assert System() reaches BAD_MAINLAND_IN_SENSOR_WITHOUT_RETURN_CAR; // Expected: False
+#assert System() reaches BAD_MAINLAND_PENDING_DEPARTURE_ON_RED; // Expected: False
+#assert System() reaches BAD_ISLAND_PENDING_DEPARTURE_ON_RED; // Expected: False
+#assert System() reaches BAD_ISLAND_SENSOR_AND_PENDING_INBOUND; // Expected: False
+#assert System() reaches BAD_ISLAND_SENSOR_AND_PENDING_OUTBOUND; // Expected: False
+#assert System() reaches BAD_MAINLAND_SENSOR_AND_PENDING_INBOUND; // Expected: False
+#assert System() reaches BAD_MAINLAND_SENSOR_AND_PENDING_OUTBOUND; // Expected: False
+#assert System() reaches BAD_OUTBOUND_COUNTS_MISALIGNED_IDLE; // Expected: False
+#assert System() reaches BAD_ISLAND_COUNTS_MISALIGNED_IDLE; // Expected: False
+#assert System() reaches BAD_RETURN_COUNTS_MISALIGNED_IDLE; // Expected: False
+#assert System() reaches BAD_BIDIRECTIONAL_BRIDGE_USE; // Expected: False
+#assert System() reaches BAD_CAPACITY_EXCEEDED; // Expected: False

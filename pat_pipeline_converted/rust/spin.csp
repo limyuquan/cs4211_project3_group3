@@ -1,0 +1,144 @@
+//@@spin_pipeline_simulated@@
+
+#define WORKER_COUNT 2;
+
+#define LOCK_FREE 0;
+#define LOCK_HELD 1;
+
+#define PHASE_IDLE 0;
+#define PHASE_TRYING 1;
+#define PHASE_SPINNING 2;
+#define PHASE_HELD_PREEMPT 3;
+#define PHASE_HELD_IRQ 4;
+
+#define OWNER_NONE 2;
+
+var lock_state = LOCK_FREE;
+var owner = OWNER_NONE;
+var owner_count = 0;
+
+var phase[WORKER_COUNT] = [PHASE_IDLE, PHASE_IDLE];
+var pending_guard[WORKER_COUNT] = [0, 0];
+
+Worker(i) =
+    [phase[i] == PHASE_IDLE && pending_guard[i] == 0] lock_attempt.i{
+        pending_guard[i] = 1;
+        phase[i] = PHASE_TRYING;
+    } -> LockCall(i)
+    []
+    [phase[i] == PHASE_IDLE && pending_guard[i] == 0] try_lock_attempt.i{
+        pending_guard[i] = 1;
+        phase[i] = PHASE_TRYING;
+    } -> TryLockCall(i)
+    []
+    [phase[i] == PHASE_IDLE && pending_guard[i] == 0] lock_arc_attempt.i{
+        pending_guard[i] = 1;
+        phase[i] = PHASE_TRYING;
+    } -> LockArcCall(i)
+    []
+    [phase[i] == PHASE_IDLE && lock_state == LOCK_FREE && owner_count == 0] get_mut.i -> Worker(i)
+    []
+    [phase[i] == PHASE_HELD_PREEMPT] disable_irq.i{
+        phase[i] = PHASE_HELD_IRQ;
+    } -> Worker(i)
+    []
+    [owner == i && (phase[i] == PHASE_HELD_PREEMPT || phase[i] == PHASE_HELD_IRQ)] release.i{
+        lock_state = LOCK_FREE;
+        owner = OWNER_NONE;
+        owner_count = 0;
+        phase[i] = PHASE_IDLE;
+        pending_guard[i] = 0;
+    } -> Worker(i);
+
+LockCall(i) =
+    [pending_guard[i] == 1 && lock_state == LOCK_FREE && owner_count == 0] lock_acquire.i{
+        lock_state = LOCK_HELD;
+        owner = i;
+        owner_count = 1;
+        phase[i] = PHASE_HELD_PREEMPT;
+        pending_guard[i] = 0;
+    } -> Worker(i)
+    []
+    [pending_guard[i] == 1 && lock_state == LOCK_HELD] lock_spin_fail.i{
+        phase[i] = PHASE_SPINNING;
+    } -> LockSpin(i);
+
+LockSpin(i) =
+    [phase[i] == PHASE_SPINNING && lock_state == LOCK_HELD] spin_wait.i -> LockSpin(i)
+    []
+    [phase[i] == PHASE_SPINNING && lock_state == LOCK_FREE && owner_count == 0] lock_acquire.i{
+        lock_state = LOCK_HELD;
+        owner = i;
+        owner_count = 1;
+        phase[i] = PHASE_HELD_PREEMPT;
+        pending_guard[i] = 0;
+    } -> Worker(i);
+
+TryLockCall(i) =
+    [pending_guard[i] == 1 && lock_state == LOCK_FREE && owner_count == 0] try_lock_success.i{
+        lock_state = LOCK_HELD;
+        owner = i;
+        owner_count = 1;
+        phase[i] = PHASE_HELD_PREEMPT;
+        pending_guard[i] = 0;
+    } -> Worker(i)
+    []
+    [pending_guard[i] == 1 && lock_state == LOCK_HELD] try_lock_fail.i{
+        phase[i] = PHASE_IDLE;
+        pending_guard[i] = 0;
+    } -> Worker(i);
+
+LockArcCall(i) =
+    [pending_guard[i] == 1 && lock_state == LOCK_FREE && owner_count == 0] lock_arc_acquire.i{
+        lock_state = LOCK_HELD;
+        owner = i;
+        owner_count = 1;
+        phase[i] = PHASE_HELD_PREEMPT;
+        pending_guard[i] = 0;
+    } -> Worker(i)
+    []
+    [pending_guard[i] == 1 && lock_state == LOCK_HELD] lock_arc_spin_fail.i{
+        phase[i] = PHASE_SPINNING;
+    } -> LockArcSpin(i);
+
+LockArcSpin(i) =
+    [phase[i] == PHASE_SPINNING && lock_state == LOCK_HELD] lock_arc_spin_wait.i -> LockArcSpin(i)
+    []
+    [phase[i] == PHASE_SPINNING && lock_state == LOCK_FREE && owner_count == 0] lock_arc_acquire.i{
+        lock_state = LOCK_HELD;
+        owner = i;
+        owner_count = 1;
+        phase[i] = PHASE_HELD_PREEMPT;
+        pending_guard[i] = 0;
+    } -> Worker(i);
+
+System() = ||| i:{0..WORKER_COUNT-1} @ Worker(i);
+
+#define inv_owner_bound (owner_count <= 1);
+#define inv_lock_owner_match (((lock_state == LOCK_HELD) && owner_count == 1 && owner != OWNER_NONE) || ((lock_state == LOCK_FREE) && owner_count == 0 && owner == OWNER_NONE));
+#define inv_pending_matches_phase (((pending_guard[0] == 0) || (phase[0] == PHASE_TRYING) || (phase[0] == PHASE_SPINNING)) && ((pending_guard[1] == 0) || (phase[1] == PHASE_TRYING) || (phase[1] == PHASE_SPINNING)));
+
+#define REACH_LOCKED (lock_state == LOCK_HELD);
+#define REACH_SPINNING (phase[0] == PHASE_SPINNING || phase[1] == PHASE_SPINNING);
+#define REACH_IRQ_DISABLED (phase[0] == PHASE_HELD_IRQ || phase[1] == PHASE_HELD_IRQ);
+
+#define BAD_TWO_OWNERS (owner_count > 1);
+#define BAD_UNLOCKED_WITH_OWNER (lock_state == LOCK_FREE && (owner_count != 0 || owner != OWNER_NONE));
+#define BAD_LOCKED_WITHOUT_OWNER (lock_state == LOCK_HELD && (owner_count != 1 || owner == OWNER_NONE));
+#define BAD_OWNER_OUT_OF_RANGE (owner > OWNER_NONE);
+#define BAD_SELF_SPIN_AND_HOLD ((owner == 0 && phase[0] == PHASE_SPINNING) || (owner == 1 && phase[1] == PHASE_SPINNING));
+
+// Step 7 final assembled PAT assertions
+
+#assert System() deadlockfree; // Expected: True
+#assert System() |= []inv_owner_bound; // Expected: True
+#assert System() |= []inv_lock_owner_match; // Expected: True
+#assert System() |= []inv_pending_matches_phase; // Expected: True
+#assert System() reaches REACH_LOCKED; // Expected: True
+#assert System() reaches REACH_SPINNING; // Expected: True
+#assert System() reaches REACH_IRQ_DISABLED; // Expected: True
+#assert System() reaches BAD_TWO_OWNERS; // Expected: False
+#assert System() reaches BAD_UNLOCKED_WITH_OWNER; // Expected: False
+#assert System() reaches BAD_LOCKED_WITHOUT_OWNER; // Expected: False
+#assert System() reaches BAD_OWNER_OUT_OF_RANGE; // Expected: False
+#assert System() reaches BAD_SELF_SPIN_AND_HOLD; // Expected: False
