@@ -1,0 +1,26 @@
+
+#define LOCK_FALSE 0;
+#define LOCK_TRUE 1;
+
+var LOCKED = LOCK_FALSE;
+var HOLDERS = 0;
+
+Locker() =
+    [LOCKED == LOCK_FALSE && HOLDERS == 0]acquire_lock{LOCKED = LOCK_TRUE; HOLDERS = 1;} -> Locker()
+    []
+    [LOCKED == LOCK_TRUE && HOLDERS == 1]retry_acquire -> Locker()
+    []
+    [LOCKED == LOCK_TRUE && HOLDERS == 1]release_lock{LOCKED = LOCK_FALSE; HOLDERS = 0;} -> Locker();
+
+mutex = ||| i:{0..2} @ Locker();
+
+#define BAD_UNLOCKED_WITH_HOLDERS (LOCKED == LOCK_FALSE && HOLDERS == 1);
+#define BAD_LOCKED_WITHOUT_HOLDERS (LOCKED == LOCK_TRUE && HOLDERS == 0);
+#define BAD_MULTIPLE_HOLDERS (HOLDERS > 1);
+#define BAD_NEGATIVE_HOLDERS (HOLDERS < 0);
+
+#assert mutex deadlockfree;
+#assert mutex reaches BAD_UNLOCKED_WITH_HOLDERS;
+#assert mutex reaches BAD_LOCKED_WITHOUT_HOLDERS;
+#assert mutex reaches BAD_MULTIPLE_HOLDERS;
+#assert mutex reaches BAD_NEGATIVE_HOLDERS;
